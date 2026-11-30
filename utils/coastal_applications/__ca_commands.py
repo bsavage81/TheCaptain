@@ -57,14 +57,23 @@ class CoastalAppCMD(commands.Cog):
             code = issue_ticket(interaction.user, self.web_portal.config.secret)
             portal_url = urlsplit(self.web_portal.config.url)
             application_url = portal_url._replace(fragment=urlencode({"ticket": code})).geturl()
-            view = discord.ui.View()
+            view = discord.ui.View(timeout=900)
             view.add_item(discord.ui.Button(label="Open application form", url=application_url))
+            site_code_button = discord.ui.Button(
+                label="Get Google Sites code",
+                style=discord.ButtonStyle.secondary,
+            )
+
+            async def send_site_code(button_interaction: discord.Interaction[Any]):
+                await button_interaction.response.send_message(code, ephemeral=True)
+
+            site_code_button.callback = send_site_code
+            view.add_item(site_code_button)
             await interaction.response.send_message(
-                "Open your private application link below to start. If you use the form on our Google Site, "
-                "paste the code from the next message. Your link and code expire in 24 hours. Keep both private.",
+                "Your Coastal Craft application link is ready. "
+                "It’s private and expires in 24 hours.",
                 view=view, ephemeral=True,
             )
-            await interaction.followup.send(code, ephemeral=True)
             return
 
         introem = discord.Embed(

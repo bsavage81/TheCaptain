@@ -176,7 +176,7 @@ async def test_existing_discord_command_kept_when_unconfigured():
     assert 'embeds' in i.response.send_message.call_args.kwargs
 
 
-async def test_web_command_issues_private_code_without_identity_fields():
+async def test_web_command_opens_private_link_and_reveals_site_code_on_request():
     from utils.coastal_applications.__ca_commands import CoastalAppCMD
     portal, sheets, inbox, channel = fixture()
     portal.config.url = 'https://script.google.com/macros/s/SYNTHETIC/exec'
@@ -187,12 +187,15 @@ async def test_web_command_issues_private_code_without_identity_fields():
     await cog.applycoastal.callback(cog, i)
     call = i.response.send_message.call_args
     assert call.kwargs['ephemeral'] is True
-    i.followup.send.assert_awaited_once()
-    followup = i.followup.send.call_args
-    assert followup.kwargs == {'ephemeral': True}
-    code = followup.args[0]
-    assert len(followup.args) == 1 and code == code.strip()
+    i.followup.send.assert_not_awaited()
+    form_button, site_code_button = call.kwargs['view'].children
+    button_click = interaction()
+    await site_code_button.callback(button_click)
+    reply = button_click.response.send_message.call_args
+    assert reply.kwargs == {'ephemeral': True}
+    code = reply.args[0]
+    assert len(reply.args) == 1 and code == code.strip()
     assert '`' not in code and '\n' not in code and ' ' not in code
     assert code not in call.args[0]
-    assert call.kwargs['view'].children[0].url == f'{portal.config.url}#ticket={code}'
+    assert form_button.url == f'{portal.config.url}#ticket={code}'
     assert web.verify_ticket(code, SECRET, submitted_at=datetime.now(timezone.utc).isoformat())['uid'] == str(UID)

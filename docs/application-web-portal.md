@@ -54,8 +54,10 @@ window is a useful access check.
 ## Application and database contract
 
 `/applycoastal` retains its server/channel restrictions. With the portal enabled
-it sends a private form button that opens the application automatically, plus
-an ephemeral 24-hour access code for the Google Sites embed. The HMAC-signed code
+it sends a private form button that opens the application automatically. The
+secondary **Get Google Sites code** button reveals the paste code on request.
+That button is available for 15 minutes. The link and code expire after 24 hours.
+The HMAC-signed code
 contains the identity captured by the Discord command; the browser cannot choose
 a different Discord ID. Keep codes private.
 
