@@ -270,6 +270,10 @@ class RealmCommands(commands.Cog):
                 await self._story_deliveries.load()
                 duplicates = 0
                 source = body['sourceRealmId'] if old_realm else self.bot.settings['realms']['selected_realm_id']
+                gallery_cog = self.bot.get_cog("GalleryCog") if hasattr(self.bot, "get_cog") else None
+                if gallery_cog is not None and not old_realm and authorized():
+                    from utils.gallery.stories import ingest_feed
+                    gallery_cog.queue_story_feed(ingest_feed, body, source)
                 for identity, embed in entries:
                     if not authorized():
                         raise RuntimeError()

@@ -75,6 +75,9 @@ def initialize_database(settings, backend=None):
             if isinstance(backend, MySQLDatabase):
                 backend.execute_sql("SET SESSION default_storage_engine=InnoDB")
             backend.create_tables(missing_daily, safe=True)
+        if settings.get("Coastal") == 305767872410419211:
+            from migrations.gallery import migrate
+            migrate(backend)
         if not Administrators.select().exists():
             for owner in settings.get("owner_ids", [306070011028439041]):
                 Administrators.get_or_create(discordID=owner, defaults={"TierLevel": 4})
