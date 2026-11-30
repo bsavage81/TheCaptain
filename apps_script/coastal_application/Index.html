@@ -77,10 +77,11 @@
     });$('sectionTitle').focus();
   }
   function setBusy(value){busy=value;document.querySelectorAll('button').forEach(b=>b.disabled=value);if(!value)$('back').disabled=page===0;}
-  $('connect').addEventListener('click',async()=>{
+  async function openApplication(code){
+    if(busy || identity)return;
     clearError();setBusy(true);
     try{
-      ticket=$('ticket').value.trim();const result=await rpc('getApplication',ticket);
+      ticket=code.trim();const result=await rpc('getApplication',ticket);
       if(result.closed)throw new Error(result.message);
       if(!result.identity)throw new Error('Paste your access code from /applycoastal.');
       showContent(result.content);identity=result.identity;$('identity').textContent='Applying as '+identity.nick+' (@'+identity.name+') · Discord ID '+identity.uid;
@@ -90,7 +91,8 @@
       const allowed=new Set(content.sections.flatMap(s=>s.questions).map(q=>q.key));answers=Object.fromEntries(Object.entries(answers).filter(([key,value])=>allowed.has(key)&&typeof value==='string'));
       $('access').hidden=true;$('application').hidden=false;page=0;render();saveDraft();if(changed)error(new Error('The questions changed since your saved draft. Please review every answer.'));
     }catch(e){error(e);}finally{setBusy(false);}
-  });
+  }
+  $('connect').addEventListener('click',()=>openApplication($('ticket').value));
   $('form').addEventListener('submit',async event=>{
     event.preventDefault();if(busy||received)return;clearError();collect();
     for(const input of document.querySelectorAll('[data-question]')){input.setCustomValidity(input.value.trim().length<2?'Please enter at least 2 characters.':'');if(!input.reportValidity())return;}
@@ -104,7 +106,17 @@
   $('back').addEventListener('click',()=>{if(busy||page===0)return;collect();saveDraft();page--;render();});
   $('clear').addEventListener('click',()=>{if(busy)return;if(!window.confirm('Clear the saved answers from this browser?'))return;answers={};try{localStorage.removeItem(draftKey());}catch(e){}page=0;render();$('draft').textContent='Saved draft cleared.';});
   $('refresh').addEventListener('click',async()=>{setBusy(true);clearError();try{const r=await rpc('getReceipt',ticket);if(r)showReceipt(r);}catch(e){error(e);}finally{setBusy(false);}});
-  (async()=>{try{const result=await rpc('getApplication','');if(result.closed){$('loading').textContent=result.message;return;}showContent(result.content);$('loading').hidden=true;}catch(e){$('loading').hidden=true;error(e);}})();
+  (async()=>{
+    try{
+      const result=await rpc('getApplication','');
+      if(result.closed){$('loading').textContent=result.message;return;}
+      showContent(result.content);$('loading').hidden=true;
+      google.script.url?.getLocation(location=>{
+        const code=new URLSearchParams(location.hash).get('ticket');
+        if(code)openApplication(code);
+      });
+    }catch(e){$('loading').hidden=true;error(e);}
+  })();
 </script>
 </body>
 </html>

@@ -194,4 +194,5 @@ async def test_web_command_issues_private_code_without_identity_fields():
     assert len(followup.args) == 1 and code == code.strip()
     assert '`' not in code and '\n' not in code and ' ' not in code
     assert code not in call.args[0]
+    assert call.kwargs['view'].children[0].url == f'{portal.config.url}#ticket={code}'
     assert web.verify_ticket(code, SECRET, submitted_at=datetime.now(timezone.utc).isoformat())['uid'] == str(UID)

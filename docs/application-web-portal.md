@@ -54,9 +54,14 @@ window is a useful access check.
 ## Application and database contract
 
 `/applycoastal` retains its server/channel restrictions. With the portal enabled
-it sends an ephemeral 24-hour access code and form button. The HMAC-signed code
+it sends a private form button that opens the application automatically, plus
+an ephemeral 24-hour access code for the Google Sites embed. The HMAC-signed code
 contains the identity captured by the Discord command; the browser cannot choose
 a different Discord ID. Keep codes private.
+
+Update the existing Apps Script deployment before rolling out the bot change.
+Verify that the Discord button opens the form with the applicant's identity
+and that pasting the code still works in the Google Sites embed.
 
 The form reads A1:I1 for introductions/section titles and E2:S2 for the existing
 15 question labels. It keeps the 2–200 character required-answer limits and adds

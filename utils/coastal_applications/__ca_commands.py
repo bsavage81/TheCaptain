@@ -1,6 +1,7 @@
 from utils.core_features.__common import coastal_command_guilds
 from typing import Any
 import logging
+from urllib.parse import urlencode, urlsplit
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -54,11 +55,13 @@ class CoastalAppCMD(commands.Cog):
 
         if self.web_portal:
             code = issue_ticket(interaction.user, self.web_portal.config.secret)
+            portal_url = urlsplit(self.web_portal.config.url)
+            application_url = portal_url._replace(fragment=urlencode({"ticket": code})).geturl()
             view = discord.ui.View()
-            view.add_item(discord.ui.Button(label="Open application form", url=self.web_portal.config.url))
+            view.add_item(discord.ui.Button(label="Open application form", url=application_url))
             await interaction.response.send_message(
-                "Open the form below, or use the form on our Google Site, and paste the private access code "
-                "from the next message. It expires in 24 hours. Keep it private.",
+                "Open your private application link below to start. If you use the form on our Google Site, "
+                "paste the code from the next message. Your link and code expire in 24 hours. Keep both private.",
                 view=view, ephemeral=True,
             )
             await interaction.followup.send(code, ephemeral=True)
