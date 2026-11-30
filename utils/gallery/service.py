@@ -134,8 +134,11 @@ class Gallery:
                 return
         content = "\n".join(filter(None, [discord_text(row.title), discord_text(row.caption),
                                            discord_text(row.contributor), marker]))
-        with discord.File(io.BytesIO(row.image), filename=row.public_id + ".webp") as upload:
+        upload = discord.File(io.BytesIO(row.image), filename=row.public_id + ".webp")
+        try:
             message = await thread.send(content, file=upload, allowed_mentions=discord.AllowedMentions.none())
+        finally:
+            upload.close()
         await database(Entry.update(forum="posted", forum_message=message.id).where(Entry.id == row.id).execute)
 
     async def sync(self, *, website=True):
