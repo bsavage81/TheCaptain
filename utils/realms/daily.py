@@ -13,7 +13,8 @@ from utils.players.activity import ingest, verified_player
 from utils.players.activity_models import RealmActivity
 from utils.players.models import Player, utcnow
 from .daily_models import DailyCollection, DailyReport
-from .presence import PresenceSample, save_sample, prefer_presence
+from .presence import PresenceSample, save_sample
+from .activity_history import season_realms, read_activity
 from .daily_timeline import ZONE, aggregate, window, render
 
 log = logging.getLogger(__name__)
@@ -159,35 +160,14 @@ class DailyController:
             log.warning('Daily Realm collection unavailable')
 
     def report_realms(self, day):
-        current = self.runtime.config.selected_realm_id
-        if day >= datetime.now(ZONE).date():
-            return (current,)
-        # The reviewed archive mapping is the same one used by old Stories restoration.
-        from utils.core_features.__constants import ROOT
-        old = json.loads((ROOT / 'config' / 'old-coastal-s10-stories.json').read_text(encoding='utf-8'))['realm_id']
-        return tuple(dict.fromkeys((current, old)))
+        return season_realms(self.runtime.config.selected_realm_id)
 
     async def report(self, day):
         realm = self.runtime.config.selected_realm_id
         realms = self.report_realms(day)
         lo, hi = (v.replace(tzinfo=None) for v in window(day))
         def read():
-            rows, samples = [], []
-            has_presence = PresenceSample.table_exists()
-            for source in realms:
-                source_rows = list(RealmActivity.select(RealmActivity.xuid, RealmActivity.start, RealmActivity.end).where(
-                    (RealmActivity.realm_id == source) & (RealmActivity.status == 'observed') &
-                    (RealmActivity.start < hi) & (RealmActivity.end > lo)).tuples())
-                source_samples = []
-                if has_presence:
-                    source_samples = [(sample.observed, json.loads(sample.online)) for sample in
-                               PresenceSample.select().where((PresenceSample.realm == source) &
-                               (PresenceSample.observed >= lo-timedelta(seconds=45)) &
-                               (PresenceSample.observed <= hi+timedelta(seconds=45))).order_by(PresenceSample.observed)]
-                # Presence on one Realm cannot invalidate activity on the other.
-                rows.extend(prefer_presence(source_rows, source_samples))
-                samples.extend(source_samples)
-            samples.sort(key=lambda item: item[0])
+            rows, samples, _ = read_activity(realms, lo=lo, hi=hi)
             names, linked = {}, {}
             for xuid in {r[0] for r in rows if r[0]}:
                 player_id = verified_player(xuid)
@@ -224,25 +204,25 @@ class DailyController:
         status += ('\nIn progress; future hours have not elapsed.' if day == datetime.now(ZONE).date() else '\nScheduled updates finalized; observations may be incomplete.')
         status += '\nLatest collection: ' + outcome + '. Coverage is partial and unverified.'
         embed = discord.Embed(title='Daily Realm Activity Summary',
-                              description='Missing data does not establish inactivity.', color=0x78B84A)
+                              description='Playtime credit: live presence 100%; timeline-only coverage 50%. Missing data does not establish inactivity.', color=0x78B84A)
         embed.add_field(name='Unique observed players', value=str(len(groups)))
-        embed.add_field(name='Combined observed activity', value=f'{int(seconds//3600)}h {int(seconds%3600//60)}m')
+        embed.add_field(name='Combined credited playtime', value=f'{int(seconds//3600)}h {int(seconds%3600//60)}m')
         embed.add_field(name='Observed activity intervals', value=str(count))
         embed.add_field(name='Collection status', value=status, inline=False)
         if success:
             embed.timestamp = success.replace(tzinfo=timezone.utc)
         embed.set_image(url='attachment://realm-daily.png')
         # Include source interval count and merged spans; never publish identifiers.
-        content = ['season10-unified-history-v8', day.isoformat(), embed.to_dict(), [(x, names.get(x), [(a.isoformat(), b.isoformat()) for a, b in spans])
+        content = ['season10-half-timeline-credit-v9', day.isoformat(), embed.to_dict(), sorted(groups.credits.items()), [(x, names.get(x), [(a.isoformat(), b.isoformat()) for a, b in spans])
                                      for x, spans in sorted(groups.items())]]
         signature = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
         return embed, signature, groups, names
 
-    async def publish(self, day):
+    async def publish(self, day, *, replace_missing=False):
         async with asyncio.timeout(480):
-            return await self._publish(day)
+            return await self._publish(day, replace_missing=replace_missing)
 
-    async def _publish(self, day):
+    async def _publish(self, day, *, replace_missing=False):
         config = self.bot.settings['realm_daily']
         guild, channel_id, realm = self.bot.settings['Coastal'], config['channel_id'], self.runtime.config.selected_realm_id
         now = utcnow()
@@ -255,15 +235,25 @@ class DailyController:
         if row is None:
             return False
         try:
-            channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+            try:
+                channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+            except discord.NotFound:
+                raise DailyUnavailable('The configured daily report channel was not found. Set an existing channel with /realm daily channel, then retry.') from None
             if getattr(getattr(channel, 'guild', None), 'id', None) != guild:
                 raise ValueError('Wrong daily report guild')
             marker = 'realm-daily:' + hashlib.sha256(f'{guild}:{channel_id}:{realm}:{day}'.encode()).hexdigest()[:24]
             message = None
             if row.message:
-                # A deleted original needs staff intervention; never silently republish.
-                message = await channel.fetch_message(row.message)
-                if message.author.id != self.bot.user.id or not matches_report(message, marker):
+                try:
+                    message = await channel.fetch_message(row.message)
+                except discord.NotFound as error:
+                    if error.code != 10008:  # Only Unknown Message proves deletion.
+                        raise DailyUnavailable('Discord could not find the report channel or message. Check the configured channel and access; the saved checkpoint was preserved.') from None
+                    if not replace_missing:
+                        raise DailyUnavailable('The original daily report message was deleted. An OP Team member can recreate it with /realm daily history and publish:true for this date. Private preview still works.') from None
+                    # An explicit staff publish may replace a confirmed deleted post.
+                    # The new send still uses the normal durable pending checkpoint.
+                if message is not None and (message.author.id != self.bot.user.id or not matches_report(message, marker)):
                     raise ValueError('Daily report identity mismatch')
             elif row.pending_since:
                 if now < row.pending_since+timedelta(minutes=5):
@@ -284,7 +274,7 @@ class DailyController:
                 if message:
                     await message.edit(content=None, embeds=[], attachments=[attachment], allowed_mentions=discord.AllowedMentions.none())
                 else:
-                    await database(lambda: DailyReport.update(pending_since=utcnow()).where(DailyReport.id == row.id).execute())
+                    await database(lambda: DailyReport.update(message=None, signature="", pending_since=utcnow()).where(DailyReport.id == row.id).execute())
                     message = await channel.send(file=attachment, allowed_mentions=discord.AllowedMentions.none())
             finally:
                 attachment.close()
@@ -294,7 +284,7 @@ class DailyController:
         finally:
             await database(lambda: DailyReport.update(lease=None).where(DailyReport.id == row.id).execute())
 
-    async def refresh(self, *, preview=False, day=None):
+    async def refresh(self, *, preview=False, day=None, replace_missing=False):
         async with self.lock:
             if not preview and not self.enabled():
                 raise DailyUnavailable('Daily reports are disabled. Set /realm daily channel, then use /realm daily enable.')
@@ -330,9 +320,17 @@ class DailyController:
                     png = await asyncio.to_thread(render, day, groups, names, embed.timestamp)
                     return embed, png
                 stage = 'Discord delivery'
+                if replace_missing:
+                    return await self.publish(day, replace_missing=True)
                 return await self.publish(day)
             except DailyUnavailable:
                 raise
+            except discord.NotFound as error:
+                log.warning('Daily report failed at %s (NotFound code=%s)', stage, error.code)
+                raise DailyUnavailable('Discord could not find the report message or channel. Check the configured channel, or use /realm daily history without publish for a private preview. The delivery checkpoint was preserved.') from None
+            except discord.Forbidden:
+                log.warning('Daily report failed at %s (Forbidden)', stage)
+                raise DailyUnavailable('Discord denied access to the daily report channel or message. Check View Channel, Read Message History, Send Messages, and Attach Files permissions. The delivery checkpoint was preserved.') from None
             except ModuleNotFoundError as error:
                 log.warning('Daily report failed at %s (%s)', stage, type(error).__name__)
                 if error.name == 'PIL':
